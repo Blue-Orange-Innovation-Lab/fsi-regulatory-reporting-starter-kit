@@ -1,0 +1,83 @@
+# AI/BI Genie Space Configuration for BCBS 239 Compliance Dashboard
+# Import this configuration into your Databricks workspace to create the compliance Genie Space
+
+name: "BCBS 239 Regulatory Compliance Dashboard"
+description: |
+  Compliance monitoring dashboard for BCBS 239, DORA, and SR 11-7 regulatory reporting.
+  Covers pipeline SLA compliance, data quality violation rates, lineage coverage,
+  report generation history, and DORA ICT resilience metrics.
+
+instructions: |
+  This Genie Space monitors regulatory compliance for BCBS 239, DORA, and SR 11-7.
+
+  Key concepts:
+  - BCBS 239: Risk data aggregation and reporting standard for banks (13 principles)
+  - DORA: EU regulation for ICT operational resilience in financial services
+  - SR 11-7: US Federal Reserve guidance on model risk management
+
+  SLA definitions:
+  - Risk data must be available within 2 hours of market close (17:00 local time)
+  - DQ violation rate below 1% is GREEN, 1-5% is AMBER, above 5% is RED
+  - DORA critical incidents require 4-hour initial notification
+
+  Common questions users may ask:
+  - "Show me pipeline SLA compliance for the last 30 days"
+  - "Which risk domains have the highest DQ violation rates?"
+  - "Are any models overdue for SR 11-7 validation?"
+  - "Show DORA incident history for this quarter"
+  - "What is our current capital ratio by entity?"
+  - "Generate a lineage evidence package for the March report"
+
+tables:
+  - catalog: regulatory
+    schema: bcbs239
+    tables:
+      - credit_risk_metrics
+      - market_risk_metrics
+      - lcr_nsfr_metrics
+
+  - catalog: regulatory
+    schema: audit
+    tables:
+      - reconciliation_log
+      - pipeline_events
+      - report_snapshot_registry
+      - agent_compliance_actions
+
+  - catalog: regulatory
+    schema: model_risk
+    tables:
+      - model_inventory
+      - validation_records
+
+  - catalog: regulatory
+    schema: dora
+    tables:
+      - ict_incident_log
+      - resilience_metrics
+
+  - catalog: system
+    schema: lakeflow
+    tables:
+      - job_run_timeline
+
+  - catalog: system
+    schema: quality
+    tables:
+      - table_quality_metrics
+
+  - catalog: system
+    schema: lineage
+    tables:
+      - table_lineage
+      - column_lineage
+
+saved_queries:
+  - name: "Pipeline SLA Compliance (30d)"
+    path: ../sql/monitoring/compliance_dashboard.sql
+
+  - name: "SLA Breach Alert"
+    path: ../sql/monitoring/alert_queries.sql
+
+  - name: "Risk Aggregation Summary"
+    path: ../sql/reports/bcbs239_report_templates.sql
