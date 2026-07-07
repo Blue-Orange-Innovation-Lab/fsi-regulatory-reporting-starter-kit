@@ -1,0 +1,233 @@
+# Databricks Asset Bundle configuration for FSI Regulatory Reporting Starter Kit
+# See https://docs.databricks.com/dev-tools/bundles/index.html
+
+bundle:
+  name: fsi-regulatory-reporting-starter-kit
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for regulatory tables
+    default: regulatory
+  credit_risk_schema:
+    description: Schema for credit risk data model
+    default: credit_risk
+  market_risk_schema:
+    description: Schema for market risk data model
+    default: market_risk
+  liquidity_risk_schema:
+    description: Schema for liquidity risk data model
+    default: liquidity_risk
+  model_risk_schema:
+    description: Schema for SR 11-7 model risk inventory
+    default: model_risk
+  dora_schema:
+    description: Schema for DORA ICT resilience monitoring
+    default: dora
+  audit_schema:
+    description: Schema for audit logs and compliance records
+    default: audit
+  bcbs239_schema:
+    description: Schema for BCBS 239 Gold aggregation metrics
+    default: bcbs239
+  warehouse_id:
+    description: SQL Warehouse ID for dashboard queries and alerts
+    default: ""
+  log_retention_years:
+    description: Delta log retention for regulatory tables (years)
+    default: "7"
+
+workspace:
+  root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+artifacts: {}
+
+resources:
+  pipelines:
+    bcbs239_ingestion:
+      name: "[RegReporting] BCBS 239 — Bronze Ingestion Pipeline"
+      target: ${var.catalog}.bronze
+      libraries:
+        - notebook:
+            path: pipelines/ingestion/lakeflow_ingestion_config.py
+      channel: CURRENT
+      continuous: false
+      configuration:
+        catalog: ${var.catalog}
+        regulatory_framework: BCBS239
+
+    bcbs239_silver_validation:
+      name: "[RegReporting] BCBS 239 — Silver Validation Pipeline"
+      target: ${var.catalog}.${var.credit_risk_schema}
+      libraries:
+        - notebook:
+            path: pipelines/quality/bcbs239_silver_validation.py
+      channel: CURRENT
+      continuous: false
+      configuration:
+        catalog: ${var.catalog}
+
+    credit_risk_aggregation:
+      name: "[RegReporting] BCBS 239 — Credit Risk Aggregation"
+      target: ${var.catalog}.${var.bcbs239_schema}
+      libraries:
+        - notebook:
+            path: pipelines/aggregation/credit_risk_aggregation.py
+      channel: CURRENT
+      continuous: false
+
+    market_risk_aggregation:
+      name: "[RegReporting] BCBS 239 — Market Risk Aggregation"
+      target: ${var.catalog}.${var.bcbs239_schema}
+      libraries:
+        - notebook:
+            path: pipelines/aggregation/market_risk_aggregation.py
+      channel: CURRENT
+      continuous: false
+
+    liquidity_risk_aggregation:
+      name: "[RegReporting] BCBS 239 — Liquidity Risk Aggregation"
+      target: ${var.catalog}.${var.bcbs239_schema}
+      libraries:
+        - notebook:
+            path: pipelines/aggregation/liquidity_risk_aggregation.py
+      channel: CURRENT
+      continuous: false
+
+  jobs:
+    bcbs239_daily_reporting:
+      name: "[RegReporting] BCBS 239 — Daily Risk Aggregation Pipeline"
+      description: "Automated BCBS 239 risk data aggregation and regulatory reporting pipeline"
+      schedule:
+        quartz_cron_expression: "0 0 17 * * ?"
+        timezone_id: "Europe/London"
+      tasks:
+        - task_key: "validate_source_data"
+          description: "BCBS 239 Principle 2 — Validate data completeness from all risk systems"
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.bcbs239_silver_validation.id}
+          timeout_seconds: 3600
+
+        - task_key: "aggregate_credit_risk"
+          description: "BCBS 239 Principle 6 — Aggregate credit risk exposures across entities"
+          depends_on: [{task_key: "validate_source_data"}]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.credit_risk_aggregation.id}
+
+        - task_key: "aggregate_market_risk"
+          description: "BCBS 239 Principle 6 — Aggregate market risk positions"
+          depends_on: [{task_key: "validate_source_data"}]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.market_risk_aggregation.id}
+
+        - task_key: "aggregate_liquidity_risk"
+          description: "BCBS 239 Principle 6 — Aggregate liquidity risk"
+          depends_on: [{task_key: "validate_source_data"}]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.liquidity_risk_aggregation.id}
+
+      email_notifications:
+        on_failure: ["risk-data-ops@bank.com"]
+        on_success: ["regulatory-reporting@bank.com"]
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 14400
+
+  queries:
+    compliance_dashboard:
+      name: "[RegReporting] BCBS 239 Compliance Status"
+      query: sql/monitoring/compliance_dashboard.sql
+      warehouse_id: ${var.warehouse_id}
+      tags:
+        - regulatory
+        - bcbs239
+        - compliance
+
+    risk_aggregation_summary:
+      name: "[RegReporting] Risk Aggregation Summary"
+      query: sql/reports/bcbs239_report_templates.sql
+      warehouse_id: ${var.warehouse_id}
+      tags:
+        - regulatory
+        - bcbs239
+
+  alerts:
+    sla_breach:
+      name: "[RegReporting] Pipeline SLA Breach"
+      severity: critical
+      condition:
+        op: GREATER_THAN
+        operand:
+          column:
+            name: sla_breach_count
+        threshold:
+          value:
+            double_value: 0
+      tags:
+        - regulatory
+        - sla
+
+    dq_violation_spike:
+      name: "[RegReporting] DQ Violation Rate > 5%"
+      severity: critical
+      condition:
+        op: GREATER_THAN
+        operand:
+          column:
+            name: max_violation_rate
+        threshold:
+          value:
+            double_value: 5
+      tags:
+        - regulatory
+        - data-quality
+
+    reconciliation_failure:
+      name: "[RegReporting] Control Total Reconciliation Failure"
+      severity: critical
+      condition:
+        op: GREATER_THAN
+        operand:
+          column:
+            name: failed_reconciliation_count
+        threshold:
+          value:
+            double_value: 0
+      tags:
+        - regulatory
+        - reconciliation
+
+    dora_critical_incident:
+      name: "[RegReporting] DORA Critical ICT Incident"
+      severity: critical
+      condition:
+        op: GREATER_THAN
+        operand:
+          column:
+            name: critical_incident_count
+        threshold:
+          value:
+            double_value: 0
+      tags:
+        - regulatory
+        - dora
+
+targets:
+  dev:
+    mode: development
+    default: true
+    variables:
+      catalog: regulatory_dev
+      warehouse_id: ""
+
+  staging:
+    variables:
+      catalog: regulatory_staging
+
+  prod:
+    mode: production
+    variables:
+      catalog: regulatory
+    run_as:
+      service_principal_name: regulatory-reporting-sp
